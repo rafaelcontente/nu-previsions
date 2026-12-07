@@ -1,18 +1,18 @@
-
 import numpy as np
 import pandas as pd
 import yfinance as yf
 from datetime import datetime, timedelta
+from .lstm_forecast import LSTMPriceForecaster
 
 class PriceForecaster:
-    """Previsão de preço — Monte Carlo + regras simbólicas."""
-    
     def __init__(self, asset_type: str = "stock", horizon_days: int = 5,
-                 lookback_days: int = 365, n_simulations: int = 5000):
+                 lookback_days: int = 365, n_simulations: int = 5000,
+                 use_lstm: bool = True):
         self.asset_type = asset_type
         self.horizon = horizon_days
         self.lookback = lookback_days
         self.n_simulations = n_simulations
+        self.use_lstm = use_lstm
     
     def _fetch_data(self, ticker: str) -> pd.DataFrame:
         end = datetime.now()
@@ -47,7 +47,6 @@ class PriceForecaster:
         paths = current_price * np.exp(np.cumsum(log_returns, axis=1))
         final = paths[:, -1]
         returns = (final - current_price) / current_price
-        # Subamostra temporal para não sobrecarregar o frontend
         step_sample = max(1, steps // 50)
         return {
             "paths": paths[:, ::step_sample].tolist(),
@@ -90,8 +89,22 @@ class PriceForecaster:
         returns = df["Close"].pct_change().dropna()
         drift = float(returns.mean() * 252)
         volatility = float(returns.std() * np.sqrt(252))
+        
+        # Monte Carlo (sempre)
         mc = self._monte_carlo(current_price, drift, volatility)
+        
+        # LSTM (opcional)
+        lstm_pred = None
+        if self.use_lstm and len(df) > 100:
+            try:
+                lstm = LSTMPriceForecaster(lookback=60, horizon=self.horizon, epochs=50)
+                loss = lstm.train(df)
+                lstm_pred = lstm.predict(df, n_steps=self.horizon).tolist()
+            except Exception as e:
+                print(f"LSTM failed: {e}")
+        
         rules = self._symbolic_rules(df)
+        
         return {
             "ticker": ticker,
             "asset_type": self.asset_type,
@@ -100,6 +113,7 @@ class PriceForecaster:
             "drift_annual": drift,
             "volatility_annual": volatility,
             "monte_carlo": mc,
+            "lstm_predictions": lstm_pred,
             "symbolic_rules": rules,
             "last_close": current_price,
             "generated_at": datetime.now().isoformat(),

@@ -8,3 +8,4 @@ statsmodels>=0.14.0
 yfinance>=0.2.30
 requests>=2.31.0
 matplotlib>=3.7.0
+torch>=2.0.0
